@@ -8,6 +8,11 @@
 -- to a member frame so it shows and hides with it; nothing of Blizzard's is
 -- changed. New checkboxes are only made out of combat, to stay clear of the
 -- game's combat restrictions on its secure frames.
+--
+-- Beneath each checkbox sits a Find button (Find.lua): one click targets that
+-- party member, puts a star over them and pings them. It is a secure button,
+-- so it is only made or changed out of combat; Core refreshes everything when
+-- combat ends, which catches up on whatever changed during the fight.
 local _, ns = ...
 
 local PartyBoxes = {}
@@ -15,6 +20,7 @@ ns.PartyBoxes = PartyBoxes
 
 local MAX_MEMBERS = 4
 local boxes = {}  -- [member frame] = our checkbox
+local finds = {}  -- [member frame] = our Find button
 local hooked = false
 
 local function MemberUnit(memberFrame)
@@ -25,9 +31,10 @@ end
 -- nobody there or the game is hiding the name right now.
 local function MemberName(unit)
     if not unit or not UnitExists(unit) then return nil end
-    local name = UnitName(unit)
+    local name, surname = UnitName(unit)
     if not ns.Readable(name) or not name or name == "" or name == UNKNOWNOBJECT then return nil end
-    return name
+    if not ns.Readable(surname) or surname == "" then surname = nil end
+    return name, surname
 end
 
 local function ShowTooltip(box)
@@ -86,17 +93,36 @@ function PartyBoxes:Refresh()
 
     local db = ns.db.arrows
     local wanted = db.enabled and db.partyBoxes
+    local findWanted = ns.db.find.enabled
+    local locked = InCombatLockdown()
     local c = ns.db.names.color
     for i = 1, MAX_MEMBERS do
         local memberFrame = party["MemberFrame" .. i]
         if memberFrame then
+            local unit = MemberUnit(memberFrame)
+            -- The Find button is secure: left as it is until combat ends.
+            if not locked then
+                local find = finds[memberFrame]
+                if not find and findWanted then
+                    find = ns.Find:CreateButton(memberFrame)
+                    finds[memberFrame] = find
+                end
+                if find then
+                    if findWanted then
+                        ns.Find:SetButton(find, unit, MemberName(unit))
+                    else
+                        ns.Find:SetButton(find, unit, nil)
+                    end
+                end
+            end
+
             local box = boxes[memberFrame]
-            if not box and wanted and not InCombatLockdown() then
+            if not box and wanted and not locked then
                 box = CreateBox(memberFrame)
                 boxes[memberFrame] = box
             end
             if box then
-                local name = wanted and MemberName(MemberUnit(memberFrame))
+                local name = wanted and MemberName(unit)
                 box.name = name or nil
                 if name then
                     box:SetChecked(db.targets[name] and true or false)

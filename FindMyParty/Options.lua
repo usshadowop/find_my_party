@@ -242,7 +242,7 @@ end
 ---------------------------------------------------------------------------
 local function CreateWindow()
     frame = CreateFrame("Frame", "FindMyPartyOptions", UIParent, BACKDROP_TEMPLATE)
-    frame:SetSize(660, 546)
+    frame:SetSize(660, 598)
     frame:SetPoint("CENTER")
     -- HIGH, like Blizzard's Settings window, so the color picker (DIALOG) opens on top.
     frame:SetFrameStrata("HIGH")
@@ -273,7 +273,7 @@ local function CreateWindow()
 
     local divider = frame:CreateTexture(nil, "ARTWORK")
     divider:SetColorTexture(1, 1, 1, 0.15)
-    divider:SetSize(1, 466)
+    divider:SetSize(1, 518)
     divider:SetPoint("TOP", frame, "TOPLEFT", 330, -50)
 
     local function Place(widget, x, y)
@@ -425,6 +425,16 @@ local function CreateWindow()
         ns.RefreshAll()
     end), RIGHT, -488)
 
+    ui.findEnabled = Place(CheckBox(frame, "Find buttons on the party frames (target and ping)", function(checked)
+        ns.db.find.enabled = checked
+        ns.RefreshAll()
+    end), RIGHT, -514)
+
+    ui.findMark = Place(CheckBox(frame, "Find also puts a star over them", function(checked)
+        ns.db.find.mark = checked
+        ns.RefreshAll()
+    end), RIGHT, -540)
+
     -------------------------------------------------------------------
     frame:SetScript("OnShow", function() ns.RefreshAll() end)
     frame:RegisterEvent("CVAR_UPDATE")
@@ -464,6 +474,8 @@ function Options:Refresh()
     ui.unlocked:SetChecked(arrows.unlocked)
     ui.minimap:SetChecked(not ns.db.minimap.hide)
     ui.partyBoxes:SetChecked(arrows.partyBoxes)
+    ui.findEnabled:SetChecked(ns.db.find.enabled)
+    ui.findMark:SetChecked(ns.db.find.mark)
     RefreshMembers()
 end
 

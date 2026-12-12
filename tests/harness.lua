@@ -38,10 +38,18 @@ local function checkAnchor(rel)
     end
 end
 
+-- Secure frames, and frames holding one, can't be changed during combat.
+local inCombat = function() return false end
+local function guard(self, what)
+    if self._protected and inCombat() then error(what .. " on a secure frame during combat", 3) end
+end
+function W:SetAttribute(k, v) guard(self, "SetAttribute"); self._attr = self._attr or {}; self._attr[k] = v end
+function W:GetAttribute(k) return self._attr and self._attr[k] end
+function W:RegisterForClicks(...) self._clicks = { ... } end
 function W:SetScript(s, f) self._scripts[s] = f end
 function W:GetScript(s) return self._scripts[s] end
-function W:Show() local was = self._shown; self._shown = true; if not was and self._scripts.OnShow then self._scripts.OnShow(self) end end
-function W:Hide() local was = self._shown; self._shown = false; if was and self._scripts.OnHide then self._scripts.OnHide(self) end end
+function W:Show() guard(self, "Show"); local was = self._shown; self._shown = true; if not was and self._scripts.OnShow then self._scripts.OnShow(self) end end
+function W:Hide() guard(self, "Hide"); local was = self._shown; self._shown = false; if was and self._scripts.OnHide then self._scripts.OnHide(self) end end
 function W:SetShown(v) if v then self:Show() else self:Hide() end end
 function W:IsShown() return self._shown end
 function W:IsVisible() local o = self; while o do if not o._shown then return false end o = o._parent end return true end
@@ -56,7 +64,7 @@ function W:SetHeight(h) self._h = h end
 function W:GetWidth() return self._w end
 function W:GetHeight() return self._h end
 function W:GetCenter() return 600, 400 end
-function W:SetPoint(point, rel, ...) checkAnchor(rel); self._points[#self._points + 1] = { point, rel, ... } end
+function W:SetPoint(point, rel, ...) guard(self, "SetPoint"); checkAnchor(rel); self._points[#self._points + 1] = { point, rel, ... } end
 function W:SetAllPoints(rel) checkAnchor(rel); self._points[#self._points + 1] = { "ALL", rel } end
 function W:ClearAllPoints() self._points = {} end
 function W:SetText(t) self._text = t end
@@ -89,12 +97,24 @@ function W:StopMovingOrSizing() self._moving = false end
 function W:Raise() self._raised = (self._raised or 0) + 1 end
 function W:GetFrameLevel() return self._level or 1 end
 function W:SetFrameLevel(l) self._level = l end
-function W:Click() if self._kind == "CheckButton" then self._checked = not self._checked end; if self._scripts.OnClick then self._scripts.OnClick(self, "LeftButton") end end
+local RunMacroText
+function W:Click()
+    if self._secure then -- a real click: PreClick, the secure action, PostClick
+        if self._scripts.PreClick then self._scripts.PreClick(self, "LeftButton") end
+        if self:GetAttribute("type") == "macro" and self:GetAttribute("macrotext") then RunMacroText(self:GetAttribute("macrotext")) end
+        if self._scripts.PostClick then self._scripts.PostClick(self, "LeftButton") end
+        return
+    end
+    if self._kind == "CheckButton" then self._checked = not self._checked end; if self._scripts.OnClick then self._scripts.OnClick(self, "LeftButton") end end
 
 function CreateFrame(kind, name, parent, template)
     local f = newObj(kind, parent)
     if name then _G[name] = f end
     f._template = template
+    if template and template:find("SecureActionButtonTemplate") then
+        f._secure, f._protected = true, true
+        if parent then parent._protected = true end
+    end
     allFrames[#allFrames + 1] = f
     return f
 end
@@ -132,11 +152,20 @@ local state = {
     inInstance = false,
     secretNames = false, -- the game hiding group members' names (combat)
     noUnitPosition = false,
+    now = 1000,          -- GetTime()
+    target = nil,        -- unit token of the current target
+    nameForm = "space",  -- the form of a name /targetexact takes: "space", "dash" or "first"
+    marks = {},          -- [unit] = raid marker
+    pings = {},          -- units pinged, in order
+    pingRefusal = nil,   -- the game's reason for refusing pings
+    pingCooldownEnd = 0,
 }
 
+inCombat = function() return state.combat end
 local function partyIndex(unit) return tonumber(unit:match("^party(%d)$")) end
 local function resolve(unit)
     if unit == "player" then return "player" end
+    if unit == "target" then return state.target end
     local i = partyIndex(unit)
     if i then return state.party[i] and unit or nil end
     local p = state.plates[unit]
@@ -213,6 +242,49 @@ function UnitPosition(u)
     end
 end
 function GetPlayerFacing() return state.facing end
+function GetTime() return state.now end
+C_Ping = { GetCooldownInfo = function() return { startTimeMs = 0, endTimeMs = state.pingCooldownEnd * 1000 } end }
+
+-- What a click on a secure macro button runs. /targetexact only finds someone
+-- in sight, under the one form of their name the game takes (state.nameForm).
+local function exactName(p)
+    if state.nameForm == "space" then return p.name .. " " .. p.surname end
+    if state.nameForm == "dash" then return p.name .. "-" .. p.surname end
+    return p.name
+end
+RunMacroText = function(text)
+    for line in text:gmatch("[^\n]+") do
+        local cmd, rest = line:match("^(/%a+)%s*(.*)$")
+        local cond, arg = rest:match("^%[(.-)%]%s*(.*)$")
+        if not cond then arg = rest end
+        local go = true
+        if cond == "noexists" then go = state.target == nil
+        elseif cond == "@target,exists" then go = state.target ~= nil
+        elseif cond then error("macro condition the fake client doesn't know: " .. cond) end
+        if cmd == "/cleartarget" then
+            state.target = nil
+        elseif cmd == "/targetexact" then
+            if go then
+                for i, p in ipairs(state.party) do
+                    if p.inSight ~= false and exactName(p) == arg then state.target = "party" .. i end
+                end
+            end
+        elseif cmd == "/tm" then
+            if go then assert(arg == "!1", arg); state.marks[state.target] = 1 end
+        elseif cmd == "/ping" then
+            if go then
+                assert(arg == "3", arg)
+                if state.pingRefusal then
+                    if not state.pingRefusalLate then FireEvent("PING_SYSTEM_ERROR", state.pingRefusal) end
+                else
+                    state.pings[#state.pings + 1] = state.target
+                end
+            end
+        else
+            error("macro command the fake client doesn't know: " .. cmd)
+        end
+    end
+end
 
 -- Map fallback: positions are plain {x, y} tables (no GetXY), like some Forever returns.
 C_Map = {
@@ -288,7 +360,7 @@ end
 
 ---------------------------------------------------------------- load addon
 local ns = {}
-for _, file in ipairs({ "Core.lua", "Nameplates.lua", "Arrows.lua", "Options.lua", "MinimapButton.lua", "PartyFrames.lua" }) do
+for _, file in ipairs({ "Core.lua", "Nameplates.lua", "Arrows.lua", "Options.lua", "MinimapButton.lua", "Find.lua", "PartyFrames.lua" }) do
     local chunk = assert(loadfile(ADDON_DIR .. "/" .. file))
     chunk("FindMyParty", ns)
 end
@@ -563,10 +635,120 @@ state.combat = true
 local fresh = newMemberFrame(4)
 ns.RefreshAll()
 check(boxOn(fresh) == nil, "no new checkboxes made during combat")
+local function anySecureOn(mf)
+    for _, f in ipairs(allFrames) do if f._secure and f._parent and f._parent._parent == mf then return true end end
+end
+check(not anySecureOn(fresh), "no new Find buttons made during combat")
 state.combat = false
 FireEvent("PLAYER_REGEN_ENABLED"); RunTimers()
 check(boxOn(fresh) ~= nil, "made once combat ends")
+check(anySecureOn(fresh), "Find button too")
 PartyFrame.MemberFrame4 = oldFour
+
+---------------------------------------------------------------- Find buttons
+local function findOn(mf)
+    for _, f in ipairs(allFrames) do if f._secure and f._parent and f._parent._parent == mf then return f end end
+end
+local f1, f2, f3 = findOn(PartyFrame.MemberFrame1), findOn(PartyFrame.MemberFrame2), findOn(PartyFrame.MemberFrame3)
+check(f1 and f2 and f3, "Find buttons made on the party frames")
+check(f1._template:find("SecureActionButtonTemplate") and f1:GetAttribute("type") == "macro", "Find is a secure macro button")
+check(f1:GetAttribute("useOnKeyDown") == false and #f1._clicks == 1 and f1._clicks[1] == "LeftButtonUp", "it acts on the mouse button's release only")
+check(f1:GetAttribute("macrotext") == "/cleartarget\n/targetexact Grandpa Oakheart\n/targetexact [noexists] Grandpa-Oakheart\n"
+    .. "/targetexact [noexists] Grandpa\n/tm [@target,exists] !1\n/ping [@target,exists] 3", "macro: clear, target by each form of the name, star, ping")
+check(ns.Find.Macro("Solo", nil, false) == "/cleartarget\n/targetexact Solo\n/ping [@target,exists] 3", "macro for someone with no surname, no star")
+check(f1.holder:IsShown() and f2.holder:IsShown() and not f3.holder:IsShown(), "shown for members, hidden on an empty frame")
+check(f1.holder._parent == PartyFrame.MemberFrame1 and f1.holder ~= b1 and f1._parent == f1.holder, "the secure button has a small frame of its own")
+local hp = f1.holder._points[1]
+check(hp[1] == "TOPLEFT" and hp[3] == "RIGHT" and hp[5] < 0, "it sits beneath the checkbox")
+
+f1:Click()
+check(state.target == "party1" and state.marks.party1 == 1 and #state.pings == 1, "one click targets, stars and pings")
+check(f1.statusText:GetText() == "Pinged", "and says so: " .. tostring(f1.statusText:GetText()))
+f1:Click()
+check(#state.pings == 2, "each click is one more ping")
+for _, form in ipairs({ "dash", "first" }) do
+    state.nameForm = form
+    f2:Click()
+    check(state.target == "party2" and state.pings[#state.pings] == "party2", "found when the game takes the '" .. form .. "' form of the name")
+end
+state.nameForm = "space"
+RunTimers()
+check(f1.statusText:GetText() == "", "the status line clears by itself")
+
+-- not in sight: nobody else is targeted, starred or pinged
+state.party[2].inSight = false
+local pingsBefore, chatBefore = #state.pings, #printed
+f1:Click(); f2:Click()
+check(state.target == nil and #state.pings == pingsBefore + 1, "someone out of sight: target cleared, no ping")
+check(f2.statusText:GetText() == "Not in sight" and #printed == chatBefore + 1 and printed[#printed]:find("Bob"), "and the player is told")
+state.party[2].inSight = nil
+
+-- the game refuses the ping
+state.pingRefusal, state.pingCooldownEnd = "You are pinging too quickly.", state.now + 4
+pingsBefore = #state.pings
+f1:Click()
+check(state.target == "party1" and #state.pings == pingsBefore, "refused ping: still targeted")
+check(f1.statusText:GetText():find("refused: You are pinging too quickly. Try again in 4s", 1, true), "refusal shows the game's reason and the cooldown: " .. tostring(f1.statusText:GetText()))
+state.pingRefusalLate = true
+f1:Click()
+check(f1.statusText:GetText() == "Pinged", "nothing heard yet")
+state.now = state.now + 1
+FireEvent("PING_SYSTEM_ERROR", "Pings are off.")
+check(f1.statusText:GetText():find("refused: Pings are off.", 1, true), "a refusal a moment after the click still counts")
+state.pingRefusal, state.pingRefusalLate = nil, nil
+f1:Click()
+state.now = state.now + 10
+FireEvent("PING_SYSTEM_ERROR", "Somebody else's ping.")
+check(f1.statusText:GetText() == "Pinged", "a ping error long after the click isn't ours")
+FireEvent("PING_SYSTEM_ERROR", SECRET)
+
+-- a hidden name on the target is taken as the right person
+state.secretNames = true
+local realIsUnit = UnitIsUnit
+UnitIsUnit = function() return SECRET end
+f1:Click()
+check(f1.statusText:GetText() == "Pinged", "secret target name doesn't break the click")
+UnitIsUnit = realIsUnit
+state.secretNames = false
+
+-- the star option, and turning the buttons off
+local function optionBox(text)
+    for _, f in ipairs(allFrames) do if f._kind == "CheckButton" and f.label and tostring(f.label:GetText()):find(text, 1, true) then return f end end
+end
+local markBox, findBox = optionBox("puts a star"), optionBox("Find buttons on the party frames")
+check(markBox and markBox:GetChecked() and findBox and findBox:GetChecked(), "Find and its star are on by default")
+markBox:Click()
+check(not f1:GetAttribute("macrotext"):find("/tm", 1, true), "star option off: no /tm in the macro")
+markBox:Click()
+check(f1:GetAttribute("macrotext"):find("/tm", 1, true), "and back on")
+findBox:Click()
+check(not f1.holder:IsShown() and f1:GetAttribute("macrotext") == nil and b1._shown, "Find option hides the buttons, checkboxes stay")
+findBox:Click()
+check(f1.holder:IsShown(), "and shows them again")
+pbBox:Click()
+check(not b1._shown and f1.holder:IsShown(), "Find stays when the arrow checkboxes are hidden")
+pbBox:Click()
+
+-- Blizzard swaps its frames round: the buttons follow
+PartyFrame.MemberFrame1.unitToken, PartyFrame.MemberFrame2.unitToken = "party2", "party1"
+PartyFrame:UpdatePartyFrames()
+check(f1.name == "Bob" and f1:GetAttribute("macrotext"):find("Bob Stone", 1, true), "Find follows Blizzard re-assigning its frames")
+-- ... but not in combat, when secure buttons are locked: it catches up after
+state.combat = true
+PartyFrame.MemberFrame1.unitToken, PartyFrame.MemberFrame2.unitToken = "party1", "party2"
+local ok = pcall(PartyFrame.UpdatePartyFrames, PartyFrame)
+ns.db.find.enabled = false
+ok = ok and pcall(ns.RefreshAll)
+check(ok and f1.name == "Bob" and f1.holder:IsShown(), "nothing secure is touched during combat")
+check(b1.name == "Grandpa", "the plain checkbox still follows in combat")
+f1:Click()
+check(state.target == "party2", "clicking in combat still works")
+state.combat = false
+FireEvent("PLAYER_REGEN_ENABLED"); RunTimers()
+check(not f1.holder:IsShown(), "queued changes land when combat ends")
+ns.db.find.enabled = true; ns.RefreshAll()
+check(f1.name == "Grandpa" and f1.holder:IsShown(), "and the button is back on the right person")
+state.target = nil
 
 r[2]:Click()
 check(ns.db.arrows.targets["Bob"] == true, "ticking Bob saves him")
@@ -709,7 +891,7 @@ check(opts:IsShown(), "settings page button opens the window")
 local function loadWith(saved)
     FindMyPartyDB = saved
     local ns2 = {}
-    for _, file in ipairs({ "Core.lua", "Nameplates.lua", "Arrows.lua", "Options.lua", "MinimapButton.lua", "PartyFrames.lua" }) do
+    for _, file in ipairs({ "Core.lua", "Nameplates.lua", "Arrows.lua", "Options.lua", "MinimapButton.lua", "Find.lua", "PartyFrames.lua" }) do
         assert(loadfile(ADDON_DIR .. "/" .. file))("FindMyParty", ns2)
     end
     FireEvent("ADDON_LOADED", "FindMyParty")

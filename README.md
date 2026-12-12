@@ -6,6 +6,7 @@ A **WoW: Forever** addon for party members who lose track of the group in crowds
 - **Hide everyone else's name plates (optional).** Off at first. Turn it on and in a busy city only your party's names show.
 - **Arrows that point to people.** Tick a party member's name and an on-screen arrow points their way, with how many yards off they are. Tick several people to get several arrows. Move them by unlocking them, or in the game's Edit Mode.
 - **Checkboxes on the party frames.** Each party member's frame (portrait, health and mana) gets a little checkbox. Tick it to point an arrow at them, and untick it to stop.
+- **A Find button on the party frames.** Beneath each checkbox is a small **Find** button. One click targets that party member, puts a star over their head and pings them, so you can see where they are.
 - **A minimap button** (yellow party silhouettes) that opens the settings.
 
 Everything is set from one window: click the minimap button or type `/fmp`.
@@ -36,6 +37,7 @@ Click the **minimap button** (yellow party silhouettes) or type **`/fmp`**. It's
 **Right side: arrows**
 - Everyone in your group is listed. Tick the people you want an arrow for. The addon remembers who you ticked, so the arrow comes back when that person joins your group again.
 - **From the party frames:** a checkbox sits just right of each party member's frame, with a small arrow beside it. Tick it to point an arrow at them, and untick it to stop. It stays in step with the list in the settings. Untick **Arrow checkboxes on the party frames** to hide them. They show on the standard party frames (with portraits), not on raid-style party frames.
+- **Find:** the **Find** button beneath each checkbox targets that party member, puts a star over them and pings them, all in one click. A short line beside the button says how it went: *Pinged*, *Not in sight* (they have to be near enough for the game to show them), or the game's own reason when it refuses the ping, with how long to wait. Click again to ping again; each ping needs its own click. Untick **Find also puts a star over them** to leave the star out, or **Find buttons on the party frames** to hide the buttons. During combat the game locks buttons like this one: it still works, but it only appears, disappears or follows a change in the party once the fight is over.
 - **Moving the arrows:** tick **Unlock the arrows so I can drag them** (or right-click the minimap button), drag them where you like, then untick it to lock them. While locked, your clicks go straight through them. They can also be moved in the game's **Edit Mode** (Esc → Edit Mode): they get a blue box there like the game's own frames, and lock again when you leave.
 - `/fmp unlock` and `/fmp lock` do the same, and `/fmp reset` puts the arrows back in the middle of the screen.
 
@@ -62,7 +64,7 @@ The addon follows Blizzard's [UI Add-On Development Policy](https://us.forums.bl
 - It sends no chat or addon messages.
 - It uses only the game's official addon API.
 
-It doesn't automate anything: no moving, targeting, casting or clicking for you. It only shows what the game already shows about your own group, which is your party members' positions (the game puts those on your map and minimap too). It respects the game's restrictions in dungeons, raids and combat rather than working around them.
+It doesn't automate anything: no moving, casting or clicking for you. The Find button targets, marks and pings only when you click it, once per click, through the game's own macro commands (`/targetexact`, `/tm`, `/ping`). Otherwise it only shows what the game already shows about your own group, which is your party members' positions (the game puts those on your map and minimap too). It respects the game's restrictions in dungeons, raids and combat rather than working around them.
 
 ## For developers
 
@@ -71,5 +73,6 @@ It doesn't automate anything: no moving, targeting, casting or clicking for you.
   - The friendly plates CVar is `nameplateShowFriendlyPlayers`.
   - `UnitName`'s second value is a surname, not a realm.
   - Check for secret values before testing them.
+  - Targeting is protected, so Find is a `SecureActionButtonTemplate` macro button, changed only out of combat. `FindMyParty/Find.lua`'s header has the details.
 - `tools/make_arrow.py` regenerates `FindMyParty/Media/Arrow.tga` (a white arrow that the addon tints), and `tools/make_icon.py` the minimap icon `FindMyParty/Media/MinimapIcon.tga`.
-- `tests/harness.lua` runs the addon against a small fake Forever client and checks the name plate logic, arrow math and settings window: `lua5.1 tests/harness.lua FindMyParty`.
+- `tests/harness.lua` runs the addon against a small fake Forever client and checks the name plate logic, arrow math, Find button (a simulated click, macro and refused ping) and settings window: `lua5.1 tests/harness.lua FindMyParty`.

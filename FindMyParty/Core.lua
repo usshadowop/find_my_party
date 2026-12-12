@@ -25,6 +25,10 @@ ns.defaults = {
         y = 150,
         targets = {},     -- [name] = true for each person to point at
     },
+    find = {
+        enabled = true,   -- Find buttons on Blizzard's party frames: target, star and ping in one click
+        mark = true,      -- put a star over them as well
+    },
     minimap = {
         hide = false,     -- the minimap button
         angle = 200,      -- where it sits around the minimap, in degrees
